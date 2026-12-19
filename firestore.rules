@@ -1,0 +1,685 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'asarwaniabdan@gmail.com';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (isVerified() && userDocExists() && userDoc().status == 'Active');
+    }
+
+    function userRole() {
+      return isBootstrappedAdmin() ? 'Super Admin' : (userDocExists() ? userDoc().role : '');
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (isActiveUser() && userRole() == 'Super Admin');
+    }
+
+    function canManageFleet() {
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin'];
+    }
+
+    function canOperateTyres() {
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic'];
+    }
+
+    function canManageStock() {
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Warehouse'];
+    }
+
+    function canApproveEngineering() {
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer'];
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key, minVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'department', 'createdAt', 'updatedAt'])
+        && isValidStr(data.uid, 1, 128)
+        && isValidStr(data.email, 3, 200)
+        && isValidStr(data.displayName, 1, 120)
+        && data.role in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic', 'Warehouse', 'Management']
+        && data.status in ['Active', 'Inactive']
+        && isOptStr(data, 'department', 80)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidBrand(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'isActive'])
+        && data.keys().hasOnly(['id', 'name', 'code', 'country', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 64)
+        && isValidStr(data.name, 1, 80)
+        && isValidStr(data.code, 1, 24)
+        && data.isActive is bool
+        && isOptStr(data, 'country', 60)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTyreSize(data) {
+      return data.keys().hasAll(['id', 'sizeCode', 'nominalOtd', 'isActive'])
+        && data.keys().hasOnly(['id', 'sizeCode', 'rimSize', 'nominalOtd', 'patternDefault', 'plyRating', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 64)
+        && isValidStr(data.sizeCode, 1, 40)
+        && (data.nominalOtd is int || data.nominalOtd is float) && data.nominalOtd >= 0
+        && data.isActive is bool
+        && isOptStr(data, 'rimSize', 32)
+        && isOptStr(data, 'patternDefault', 60)
+        && isOptStr(data, 'plyRating', 24)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidMasterUnit(data) {
+      return data.keys().hasAll(['id', 'unitNo', 'currentPmKm', 'positionsCount', 'status'])
+        && data.keys().hasOnly(['id', 'unitNo', 'model', 'currentPmKm', 'currentHm', 'positionsCount', 'axleConfig', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 64)
+        && isValidStr(data.unitNo, 1, 40)
+        && (data.currentPmKm is int || data.currentPmKm is float) && data.currentPmKm >= 0
+        && (data.positionsCount is int || data.positionsCount is float) && data.positionsCount >= 1
+        && data.status in ['Active', 'Inactive', 'Maintenance']
+        && isOptStr(data, 'model', 80)
+        && isOptNum(data, 'currentHm', 0)
+        && isOptStr(data, 'axleConfig', 80)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidMasterVessel(data) {
+      return data.keys().hasAll(['id', 'vesselNo', 'componentType', 'positionsCount', 'status'])
+        && data.keys().hasOnly(['id', 'vesselNo', 'componentType', 'model', 'positionsCount', 'axleConfig', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 64)
+        && isValidStr(data.vesselNo, 1, 40)
+        && data.componentType in ['V1', 'DL', 'V2']
+        && (data.positionsCount is int || data.positionsCount is float) && data.positionsCount >= 1
+        && data.status in ['Active', 'Inactive', 'Maintenance']
+        && isOptStr(data, 'model', 80)
+        && isOptStr(data, 'axleConfig', 80)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidMasterSet(data) {
+      return data.keys().hasAll(['id', 'setCode', 'pmId', 'pmNo', 'totalPositions', 'status'])
+        && data.keys().hasOnly(['id', 'setCode', 'pmId', 'pmNo', 'v1Id', 'v1No', 'dlId', 'dlNo', 'v2Id', 'v2No', 'totalPositions', 'status', 'effectiveDate', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 64)
+        && isValidStr(data.setCode, 1, 40)
+        && isValidStr(data.pmId, 1, 64)
+        && isValidStr(data.pmNo, 1, 40)
+        && (data.totalPositions is int || data.totalPositions is float) && data.totalPositions >= 1
+        && data.status in ['Active', 'Inactive']
+        && isOptStr(data, 'v1Id', 64)
+        && isOptStr(data, 'v1No', 40)
+        && isOptStr(data, 'dlId', 64)
+        && isOptStr(data, 'dlNo', 40)
+        && isOptStr(data, 'v2Id', 64)
+        && isOptStr(data, 'v2No', 40)
+        && isOptStr(data, 'effectiveDate', 20)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidMasterPosition(data) {
+      return data.keys().hasAll(['id', 'componentId', 'componentNo', 'componentType', 'posCode', 'posOrder', 'isActive'])
+        && data.keys().hasOnly(['id', 'componentId', 'componentNo', 'componentType', 'posCode', 'posOrder', 'axleNo', 'side', 'wheelPosition', 'activeTyreSn', 'isActive', 'updatedAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.componentId, 1, 64)
+        && isValidStr(data.componentNo, 1, 40)
+        && data.componentType in ['PM', 'V1', 'DL', 'V2']
+        && isValidStr(data.posCode, 1, 24)
+        && (data.posOrder is int || data.posOrder is float) && data.posOrder >= 1
+        && data.isActive is bool
+        && isOptNum(data, 'axleNo', 1)
+        && isOptStr(data, 'side', 8)
+        && isOptStr(data, 'wheelPosition', 16)
+        && isOptStr(data, 'activeTyreSn', 64)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidMasterTyre(data) {
+      return data.keys().hasAll(['sn', 'brand', 'size', 'pattern', 'otd', 'status', 'accumulatedLifetimeKm'])
+        && data.keys().hasOnly([
+          'sn', 'brand', 'size', 'pattern', 'otd', 'currentTreadDepth', 'wornPct', 'rtDr', 'rtDl',
+          'pressurePsi', 'status', 'sourceType', 'condition', 'currentUnitNo', 'currentComponentId',
+          'currentComponentNo', 'currentComponentType', 'currentPosCode', 'currentSegmentId',
+          'accumulatedLifetimeKm', 'lastInstallDate', 'lastInstallKm', 'unitCost', 'receivedDate',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.brand, 1, 80)
+        && isValidStr(data.size, 1, 40)
+        && isValidStr(data.pattern, 1, 60)
+        && (data.otd is int || data.otd is float) && data.otd >= 0
+        && data.status in ['NEW_STOCK', 'RUNNING', 'SPARE', 'INSPECTION', 'HOLD', 'RESERVED', 'REPAIR', 'SCRAP', 'TRANSFERRED']
+        && (data.accumulatedLifetimeKm is int || data.accumulatedLifetimeKm is float) && data.accumulatedLifetimeKm >= 0
+        && isOptNum(data, 'currentTreadDepth', 0)
+        && isOptNum(data, 'wornPct', 0)
+        && isOptNum(data, 'rtDr', 0)
+        && isOptNum(data, 'rtDl', 0)
+        && isOptNum(data, 'pressurePsi', 0)
+        && isOptStr(data, 'sourceType', 32)
+        && isOptStr(data, 'condition', 40)
+        && isOptStr(data, 'currentUnitNo', 40)
+        && isOptStr(data, 'currentComponentId', 64)
+        && isOptStr(data, 'currentComponentNo', 40)
+        && isOptStr(data, 'currentComponentType', 16)
+        && isOptStr(data, 'currentPosCode', 24)
+        && isOptStr(data, 'currentSegmentId', 80)
+        && isOptStr(data, 'lastInstallDate', 20)
+        && isOptNum(data, 'lastInstallKm', 0)
+        && isOptNum(data, 'unitCost', 0)
+        && isOptStr(data, 'receivedDate', 20)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTyreReceiving(data) {
+      return data.keys().hasAll(['id', 'receiveNo', 'receiveDate', 'brand', 'size', 'qtyReceived'])
+        && data.keys().hasOnly(['id', 'receiveNo', 'receiveDate', 'supplier', 'poNumber', 'brand', 'size', 'pattern', 'otd', 'unitCost', 'qtyReceived', 'serialNumbers', 'remarks', 'createdByUid', 'createdByName', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.receiveNo, 1, 40)
+        && isValidStr(data.receiveDate, 1, 20)
+        && isValidStr(data.brand, 1, 80)
+        && isValidStr(data.size, 1, 40)
+        && (data.qtyReceived is int || data.qtyReceived is float) && data.qtyReceived >= 1
+        && isOptStr(data, 'supplier', 100)
+        && isOptStr(data, 'poNumber', 60)
+        && isOptStr(data, 'pattern', 60)
+        && isOptNum(data, 'otd', 0)
+        && isOptNum(data, 'unitCost', 0)
+        && isOptStr(data, 'remarks', 240)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdByName', 120)
+        && isOptStr(data, 'createdAt', 40)
+        && (!('serialNumbers' in data) || (data.serialNumbers is list && data.serialNumbers.size() <= 100 && (data.serialNumbers.size() == 0 || data.serialNumbers[0] is string)));
+    }
+
+    function isValidTyreTransaction(data) {
+      return data.keys().hasAll(['id', 'txDate', 'unitNo', 'componentId', 'posCode', 'km'])
+        && data.keys().hasOnly([
+          'id', 'txDate', 'startTime', 'finishTime', 'durHours', 'jobRemarks', 'unitNo', 'unitNoSecondary',
+          'componentId', 'componentNo', 'componentType', 'posCode', 'hm', 'km',
+          'installSource', 'installSn', 'installRtDr', 'installRtDl', 'installPattern', 'installBrand', 'installSize',
+          'installOtd', 'installWornPct', 'installTire', 'installTube', 'installFlap', 'installWheelRim', 'installRemarks', 'ifCannibal',
+          'removeSn', 'removeRtDl', 'removeRtDr', 'removePattern', 'removeBrand', 'removeSize', 'removeOtd', 'removeWornPct',
+          'tyreReason', 'remarksTyre', 'posisiDamage', 'tagVelg', 'velgReason', 'removeDestination',
+          'segmentClosedId', 'segmentOpenedId', 'periodLifetimeKm', 'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.txDate, 1, 20)
+        && isValidStr(data.unitNo, 1, 40)
+        && isValidStr(data.componentId, 1, 64)
+        && isValidStr(data.posCode, 1, 24)
+        && (data.km is int || data.km is float) && data.km >= 0
+        && isOptStr(data, 'startTime', 16)
+        && isOptStr(data, 'finishTime', 16)
+        && isOptNum(data, 'durHours', 0)
+        && isOptStr(data, 'jobRemarks', 240)
+        && isOptStr(data, 'unitNoSecondary', 40)
+        && isOptStr(data, 'componentNo', 40)
+        && isOptStr(data, 'componentType', 16)
+        && isOptNum(data, 'hm', 0)
+        && isOptStr(data, 'installSource', 32)
+        && isOptStr(data, 'installSn', 64)
+        && isOptNum(data, 'installRtDr', 0)
+        && isOptNum(data, 'installRtDl', 0)
+        && isOptStr(data, 'installPattern', 60)
+        && isOptStr(data, 'installBrand', 80)
+        && isOptStr(data, 'installSize', 40)
+        && isOptNum(data, 'installOtd', 0)
+        && isOptNum(data, 'installWornPct', 0)
+        && isOptStr(data, 'installTire', 40)
+        && isOptStr(data, 'installTube', 40)
+        && isOptStr(data, 'installFlap', 40)
+        && isOptStr(data, 'installWheelRim', 40)
+        && isOptStr(data, 'installRemarks', 240)
+        && isOptStr(data, 'ifCannibal', 40)
+        && isOptStr(data, 'removeSn', 64)
+        && isOptNum(data, 'removeRtDl', 0)
+        && isOptNum(data, 'removeRtDr', 0)
+        && isOptStr(data, 'removePattern', 60)
+        && isOptStr(data, 'removeBrand', 80)
+        && isOptStr(data, 'removeSize', 40)
+        && isOptNum(data, 'removeOtd', 0)
+        && isOptNum(data, 'removeWornPct', 0)
+        && isOptStr(data, 'tyreReason', 120)
+        && isOptStr(data, 'remarksTyre', 240)
+        && isOptStr(data, 'posisiDamage', 80)
+        && isOptStr(data, 'tagVelg', 40)
+        && isOptStr(data, 'velgReason', 120)
+        && isOptStr(data, 'removeDestination', 32)
+        && isOptStr(data, 'segmentClosedId', 80)
+        && isOptStr(data, 'segmentOpenedId', 80)
+        && isOptNum(data, 'periodLifetimeKm', 0)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdByName', 120)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidLifetimeSegment(data) {
+      return data.keys().hasAll(['id', 'sn', 'unitNo', 'componentId', 'posCode', 'startDate', 'startKm', 'status'])
+        && data.keys().hasOnly([
+          'id', 'sn', 'brand', 'size', 'pattern', 'unitNo', 'componentId', 'componentNo', 'componentType',
+          'posCode', 'startDate', 'startKm', 'endDate', 'endKm', 'periodLifetimeKm', 'status',
+          'closeReason', 'removeDestination', 'txInstallId', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.unitNo, 1, 40)
+        && isValidStr(data.componentId, 1, 64)
+        && isValidStr(data.posCode, 1, 24)
+        && isValidStr(data.startDate, 1, 20)
+        && (data.startKm is int || data.startKm is float) && data.startKm >= 0
+        && data.status in ['ACTIVE', 'CLOSED']
+        && isOptStr(data, 'brand', 80)
+        && isOptStr(data, 'size', 40)
+        && isOptStr(data, 'pattern', 60)
+        && isOptStr(data, 'componentNo', 40)
+        && isOptStr(data, 'componentType', 16)
+        && isOptStr(data, 'endDate', 20)
+        && isOptNum(data, 'endKm', 0)
+        && isOptNum(data, 'periodLifetimeKm', 0)
+        && isOptStr(data, 'closeReason', 120)
+        && isOptStr(data, 'removeDestination', 32)
+        && isOptStr(data, 'txInstallId', 80)
+        && isOptStr(data, 'txRemoveId', 80)
+        && (!('isValidMeter' in data) || data.isValidMeter is bool)
+        && isOptStr(data, 'meterFlagNote', 200)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidChangeVessel(data) {
+      return data.keys().hasAll(['id', 'changeDate', 'pmId', 'pmNo', 'pmKm', 'reason', 'pic'])
+        && data.keys().hasOnly([
+          'id', 'changeDate', 'pmId', 'pmNo', 'pmKm', 'oldV1No', 'newV1No', 'oldDlNo', 'newDlNo',
+          'oldV2No', 'newV2No', 'reason', 'pic', 'setId', 'notes', 'createdByUid', 'createdByName', 'createdAt'
+        ])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.changeDate, 1, 20)
+        && isValidStr(data.pmId, 1, 64)
+        && isValidStr(data.pmNo, 1, 40)
+        && (data.pmKm is int || data.pmKm is float) && data.pmKm >= 0
+        && isValidStr(data.reason, 1, 240)
+        && isValidStr(data.pic, 1, 100)
+        && isOptStr(data, 'oldV1No', 40)
+        && isOptStr(data, 'newV1No', 40)
+        && isOptStr(data, 'oldDlNo', 40)
+        && isOptStr(data, 'newDlNo', 40)
+        && isOptStr(data, 'oldV2No', 40)
+        && isOptStr(data, 'newV2No', 40)
+        && isOptStr(data, 'setId', 64)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdByName', 120)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidPmMeterLog(data) {
+      return data.keys().hasAll(['id', 'pmId', 'pmNo', 'logDate', 'km'])
+        && data.keys().hasOnly(['id', 'pmId', 'pmNo', 'logDate', 'km', 'hm', 'source', 'notes', 'createdByUid', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.pmId, 1, 64)
+        && isValidStr(data.pmNo, 1, 40)
+        && isValidStr(data.logDate, 1, 20)
+        && (data.km is int || data.km is float) && data.km >= 0
+        && isOptNum(data, 'hm', 0)
+        && isOptStr(data, 'source', 40)
+        && isOptStr(data, 'notes', 200)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidTyreConsumption(data) {
+      return data.keys().hasAll(['id', 'sn', 'brand', 'size', 'consumptionDate', 'monthKey', 'unitNo'])
+        && data.keys().hasOnly(['id', 'sn', 'brand', 'size', 'pattern', 'consumptionDate', 'monthKey', 'unitNo', 'componentNo', 'posCode', 'kmAtInstall', 'unitCost', 'txId', 'createdByUid', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.brand, 1, 80)
+        && isValidStr(data.size, 1, 40)
+        && isValidStr(data.consumptionDate, 1, 20)
+        && isValidStr(data.monthKey, 1, 10)
+        && isValidStr(data.unitNo, 1, 40)
+        && isOptStr(data, 'pattern', 60)
+        && isOptStr(data, 'componentNo', 40)
+        && isOptStr(data, 'posCode', 24)
+        && isOptNum(data, 'kmAtInstall', 0)
+        && isOptNum(data, 'unitCost', 0)
+        && isOptStr(data, 'txId', 80)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['id', 'sn', 'movementDate', 'movementType', 'toStatus'])
+        && data.keys().hasOnly(['id', 'sn', 'brand', 'size', 'movementDate', 'movementType', 'fromStatus', 'toStatus', 'referenceNo', 'unitNo', 'posCode', 'remarks', 'createdByUid', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.movementDate, 1, 20)
+        && isValidStr(data.movementType, 1, 40)
+        && isValidStr(data.toStatus, 1, 32)
+        && isOptStr(data, 'brand', 80)
+        && isOptStr(data, 'size', 40)
+        && isOptStr(data, 'fromStatus', 32)
+        && isOptStr(data, 'referenceNo', 80)
+        && isOptStr(data, 'unitNo', 40)
+        && isOptStr(data, 'posCode', 24)
+        && isOptStr(data, 'remarks', 240)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    function isValidTyreRepair(data) {
+      return data.keys().hasAll(['id', 'sn', 'repairType', 'repairDate', 'repairStatus'])
+        && data.keys().hasOnly(['id', 'sn', 'brand', 'size', 'repairType', 'repairDate', 'completionDate', 'repairCost', 'repairPic', 'repairStatus', 'repairLifetimeKm', 'preRepairLifetimeKm', 'notes', 'approvedBy', 'txRemoveId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.repairType, 1, 60)
+        && isValidStr(data.repairDate, 1, 20)
+        && data.repairStatus in ['Pending', 'In Progress', 'Completed', 'Approved for Spare', 'Rejected to Scrap']
+        && isOptStr(data, 'brand', 80)
+        && isOptStr(data, 'size', 40)
+        && isOptStr(data, 'completionDate', 20)
+        && isOptNum(data, 'repairCost', 0)
+        && isOptStr(data, 'repairPic', 100)
+        && isOptNum(data, 'repairLifetimeKm', 0)
+        && isOptNum(data, 'preRepairLifetimeKm', 0)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'approvedBy', 120)
+        && isOptStr(data, 'txRemoveId', 80)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTyreScrap(data) {
+      return data.keys().hasAll(['id', 'sn', 'removeDate', 'accumulatedLifetimeKm', 'damageClassification', 'scrapReason', 'approvalStatus'])
+        && data.keys().hasOnly(['id', 'sn', 'brand', 'size', 'pattern', 'lastUnit', 'lastVessel', 'lastPosition', 'lastInstallDate', 'removeDate', 'accumulatedLifetimeKm', 'treadRemaining', 'damageClassification', 'scrapReason', 'photoEvidenceUrl', 'approvalStatus', 'approvedBy', 'txRemoveId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.removeDate, 1, 20)
+        && (data.accumulatedLifetimeKm is int || data.accumulatedLifetimeKm is float) && data.accumulatedLifetimeKm >= 0
+        && isValidStr(data.damageClassification, 1, 80)
+        && isValidStr(data.scrapReason, 1, 240)
+        && data.approvalStatus in ['Pending', 'Approved', 'Rejected']
+        && isOptStr(data, 'brand', 80)
+        && isOptStr(data, 'size', 40)
+        && isOptStr(data, 'pattern', 60)
+        && isOptStr(data, 'lastUnit', 40)
+        && isOptStr(data, 'lastVessel', 40)
+        && isOptStr(data, 'lastPosition', 24)
+        && isOptStr(data, 'lastInstallDate', 20)
+        && isOptNum(data, 'treadRemaining', 0)
+        && isOptStr(data, 'photoEvidenceUrl', 500)
+        && isOptStr(data, 'approvedBy', 120)
+        && isOptStr(data, 'txRemoveId', 80)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidTyreInspection(data) {
+      return data.keys().hasAll(['id', 'sn', 'inspectionDate', 'treadDepthMm', 'pressurePsi', 'physicalCondition', 'status'])
+        && data.keys().hasOnly(['id', 'sn', 'unitNo', 'componentNo', 'posCode', 'inspectionDate', 'treadDepthMm', 'pressurePsi', 'physicalCondition', 'wearPattern', 'recommendation', 'status', 'inspectorName', 'notes', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.sn, 1, 64)
+        && isValidStr(data.inspectionDate, 1, 20)
+        && (data.treadDepthMm is int || data.treadDepthMm is float) && data.treadDepthMm >= 0
+        && (data.pressurePsi is int || data.pressurePsi is float) && data.pressurePsi >= 0
+        && isValidStr(data.physicalCondition, 1, 40)
+        && data.status in ['Normal', 'Monitor', 'Action Required', 'Cleared to Spare', 'Sent to Repair', 'Sent to Scrap']
+        && isOptStr(data, 'unitNo', 40)
+        && isOptStr(data, 'componentNo', 40)
+        && isOptStr(data, 'posCode', 24)
+        && isOptStr(data, 'wearPattern', 60)
+        && isOptStr(data, 'recommendation', 80)
+        && isOptStr(data, 'inspectorName', 100)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'module', 'action', 'entityId', 'summary', 'actorUid'])
+        && data.keys().hasOnly(['id', 'module', 'action', 'entityId', 'summary', 'actorUid', 'actorEmail', 'actorRole', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.module, 1, 60)
+        && isValidStr(data.action, 1, 60)
+        && isValidStr(data.entityId, 1, 80)
+        && isValidStr(data.summary, 1, 300)
+        && isValidStr(data.actorUid, 1, 128)
+        && data.actorUid == request.auth.uid
+        && isOptStr(data, 'actorEmail', 200)
+        && isOptStr(data, 'actorRole', 40)
+        && isOptStr(data, 'createdAt', 40);
+    }
+
+    // --- Collection Rules ---
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isVerified() && isValidId(uid) && isValidUser(incoming()) && (
+        (request.auth.uid == uid && incoming().uid == uid && (
+          (isBootstrappedAdmin() && incoming().role == 'Super Admin') ||
+          (incoming().role == 'Tyre Mechanic' && incoming().status == 'Active')
+        )) ||
+        isSuperAdmin()
+      );
+      allow update: if isVerified() && isValidId(uid) && isValidUser(incoming()) && (
+        isSuperAdmin() ||
+        (request.auth.uid == uid && incoming().uid == existing().uid && incoming().role == existing().role && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /master_brands/{brandId} {
+      allow get: if isActiveUser() && isValidId(brandId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(brandId) && isValidBrand(incoming());
+      allow update: if canManageFleet() && isValidId(brandId) && isValidBrand(incoming()) && incoming().id == existing().id;
+      allow delete: if canManageFleet() && isValidId(brandId);
+    }
+
+    match /master_tyre_sizes/{sizeId} {
+      allow get: if isActiveUser() && isValidId(sizeId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(sizeId) && isValidTyreSize(incoming());
+      allow update: if canManageFleet() && isValidId(sizeId) && isValidTyreSize(incoming()) && incoming().id == existing().id;
+      allow delete: if canManageFleet() && isValidId(sizeId);
+    }
+
+    match /master_units/{unitId} {
+      allow get: if isActiveUser() && isValidId(unitId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(unitId) && isValidMasterUnit(incoming());
+      allow update: if (
+        (canManageFleet() && isValidId(unitId) && isValidMasterUnit(incoming()) && incoming().id == existing().id) ||
+        (canOperateTyres() && isValidId(unitId) && isValidMasterUnit(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['currentPmKm', 'currentHm', 'updatedAt']))
+      );
+      allow delete: if isSuperAdmin() && isValidId(unitId);
+    }
+
+    match /master_vessels/{vesselId} {
+      allow get: if isActiveUser() && isValidId(vesselId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(vesselId) && isValidMasterVessel(incoming());
+      allow update: if canManageFleet() && isValidId(vesselId) && isValidMasterVessel(incoming()) && incoming().id == existing().id;
+      allow delete: if isSuperAdmin() && isValidId(vesselId);
+    }
+
+    match /master_sets/{setId} {
+      allow get: if isActiveUser() && isValidId(setId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(setId) && isValidMasterSet(incoming());
+      allow update: if canManageFleet() && isValidId(setId) && isValidMasterSet(incoming()) && incoming().id == existing().id;
+      allow delete: if isSuperAdmin() && isValidId(setId);
+    }
+
+    match /master_positions/{positionId} {
+      allow get: if isActiveUser() && isValidId(positionId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(positionId) && isValidMasterPosition(incoming());
+      allow update: if (
+        (canManageFleet() && isValidId(positionId) && isValidMasterPosition(incoming()) && incoming().id == existing().id) ||
+        (canOperateTyres() && isValidId(positionId) && isValidMasterPosition(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['activeTyreSn', 'updatedAt']))
+      );
+      allow delete: if isSuperAdmin() && isValidId(positionId);
+    }
+
+    match /master_tyres/{sn} {
+      allow get: if isActiveUser() && isValidId(sn);
+      allow list: if isActiveUser();
+      allow create: if (canOperateTyres() || canManageStock()) && isValidId(sn) && isValidMasterTyre(incoming());
+      allow update: if (canOperateTyres() || canManageStock()) && isValidId(sn) && isValidMasterTyre(incoming()) && incoming().sn == existing().sn;
+      allow delete: if canManageFleet() && isValidId(sn);
+    }
+
+    match /tyre_receivings/{receiveId} {
+      allow get: if isActiveUser() && isValidId(receiveId);
+      allow list: if isActiveUser();
+      allow create: if canManageStock() && isValidId(receiveId) && isValidTyreReceiving(incoming());
+      allow update, delete: if false;
+    }
+
+    match /tyre_transactions/{txId} {
+      allow get: if isActiveUser() && isValidId(txId);
+      allow list: if isActiveUser();
+      allow create: if canOperateTyres() && isValidId(txId) && isValidTyreTransaction(incoming());
+      allow update: if canOperateTyres() && isValidId(txId) && isValidTyreTransaction(incoming()) && incoming().id == existing().id;
+      allow delete: if canOperateTyres() && isValidId(txId);
+    }
+
+    match /tyre_lifetime_segments/{segmentId} {
+      allow get: if isActiveUser() && isValidId(segmentId);
+      allow list: if isActiveUser();
+      allow create: if canOperateTyres() && isValidId(segmentId) && isValidLifetimeSegment(incoming());
+      allow update: if canOperateTyres() && isValidId(segmentId) && isValidLifetimeSegment(incoming()) && incoming().id == existing().id && (
+        canManageFleet() ||
+        (existing().status == 'ACTIVE' && incoming().sn == existing().sn && incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'endKm', 'periodLifetimeKm', 'status', 'closeReason', 'removeDestination', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'updatedAt'])) ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'endKm', 'periodLifetimeKm', 'status', 'closeReason', 'removeDestination', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'updatedAt', 'startDate', 'startKm', 'brand', 'size', 'pattern', 'sn']))
+      );
+      allow delete: if canOperateTyres() && isValidId(segmentId);
+    }
+
+    match /change_vessels/{changeId} {
+      allow get: if isActiveUser() && isValidId(changeId);
+      allow list: if isActiveUser();
+      allow create: if canManageFleet() && isValidId(changeId) && isValidChangeVessel(incoming());
+      allow update, delete: if false;
+    }
+
+    match /pm_meter_logs/{logId} {
+      allow get: if isActiveUser() && isValidId(logId);
+      allow list: if isActiveUser();
+      allow create: if canOperateTyres() && isValidId(logId) && isValidPmMeterLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /tyre_consumptions/{consumptionId} {
+      allow get: if isActiveUser() && isValidId(consumptionId);
+      allow list: if isActiveUser();
+      allow create: if (canOperateTyres() || canManageStock()) && isValidId(consumptionId) && isValidTyreConsumption(incoming());
+      allow update: if false;
+      allow delete: if canOperateTyres() && isValidId(consumptionId);
+    }
+
+    match /tyre_stock_movements/{movementId} {
+      allow get: if isActiveUser() && isValidId(movementId);
+      allow list: if isActiveUser();
+      allow create: if (canOperateTyres() || canManageStock()) && isValidId(movementId) && isValidStockMovement(incoming());
+      allow update: if false;
+      allow delete: if canOperateTyres() && isValidId(movementId);
+    }
+
+    match /tyre_repairs/{repairId} {
+      allow get: if isActiveUser() && isValidId(repairId);
+      allow list: if isActiveUser();
+      allow create: if canOperateTyres() && isValidId(repairId) && isValidTyreRepair(incoming());
+      allow update: if (
+        (canApproveEngineering() && isValidId(repairId) && isValidTyreRepair(incoming()) && incoming().id == existing().id) ||
+        (canOperateTyres() && isValidId(repairId) && isValidTyreRepair(incoming()) && incoming().id == existing().id && existing().repairStatus in ['Pending', 'In Progress', 'Completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['repairType', 'completionDate', 'repairCost', 'repairPic', 'repairStatus', 'repairLifetimeKm', 'notes', 'updatedAt']))
+      );
+      allow delete: if canOperateTyres() && isValidId(repairId);
+    }
+
+    match /tyre_scraps/{scrapId} {
+      allow get: if isActiveUser() && isValidId(scrapId);
+      allow list: if isActiveUser();
+      allow create: if canOperateTyres() && isValidId(scrapId) && isValidTyreScrap(incoming());
+      allow update: if (
+        (canApproveEngineering() && isValidId(scrapId) && isValidTyreScrap(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'scrapReason', 'damageClassification', 'photoEvidenceUrl', 'updatedAt'])) ||
+        (isSuperAdmin() && isValidId(scrapId) && isValidTyreScrap(incoming()) && incoming().id == existing().id)
+      );
+      allow delete: if canOperateTyres() && isValidId(scrapId);
+    }
+
+    match /tyre_inspections/{inspectionId} {
+      allow get: if isActiveUser() && isValidId(inspectionId);
+      allow list: if isActiveUser();
+      allow create: if (canOperateTyres() || canManageStock()) && isValidId(inspectionId) && isValidTyreInspection(incoming());
+      allow update: if (canOperateTyres() || canManageStock()) && isValidId(inspectionId) && isValidTyreInspection(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['treadDepthMm', 'pressurePsi', 'physicalCondition', 'wearPattern', 'recommendation', 'status', 'notes', 'updatedAt']);
+      allow delete: if canOperateTyres() && isValidId(inspectionId);
+    }
+
+    match /audit_logs/{auditId} {
+      allow get: if isActiveUser() && isValidId(auditId);
+      allow list: if isActiveUser();
+      allow create: if isActiveUser() && isValidId(auditId) && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

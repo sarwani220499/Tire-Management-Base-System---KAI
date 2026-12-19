@@ -1,0 +1,392 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Authenticated fleet operations user with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": ["Super Admin", "Tyre Engineer", "Tyre Admin", "Tyre Mechanic", "Warehouse", "Management"]
+        },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status"]
+    },
+    "MasterBrand": {
+      "title": "Master Brand",
+      "description": "Tyre manufacturer brand master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 24 },
+        "country": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "name", "code", "isActive"]
+    },
+    "MasterTyreSize": {
+      "title": "Master Tyre Size",
+      "description": "Tyre dimension and nominal OTD master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "sizeCode": { "type": "string", "maxLength": 40 },
+        "rimSize": { "type": "string", "maxLength": 32 },
+        "nominalOtd": { "type": "number" },
+        "patternDefault": { "type": "string", "maxLength": 60 },
+        "plyRating": { "type": "string", "maxLength": 24 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "sizeCode", "nominalOtd", "isActive"]
+    },
+    "MasterUnit": {
+      "title": "Master Unit (Prime Mover)",
+      "description": "Prime Mover equipment record with meter tracking and tyre position configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "unitNo": { "type": "string", "maxLength": 40 },
+        "model": { "type": "string", "maxLength": 80 },
+        "currentPmKm": { "type": "number" },
+        "currentHm": { "type": "number" },
+        "positionsCount": { "type": "number" },
+        "axleConfig": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Active", "Inactive", "Maintenance"] }
+      },
+      "required": ["id", "unitNo", "currentPmKm", "positionsCount", "status"]
+    },
+    "MasterVessel": {
+      "title": "Master Vessel / Dolly",
+      "description": "Independent Vessel 1 (V1), Dolly (DL), or Vessel 2 (V2) unit with configurable positions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "vesselNo": { "type": "string", "maxLength": 40 },
+        "componentType": { "type": "string", "enum": ["V1", "DL", "V2"] },
+        "model": { "type": "string", "maxLength": 80 },
+        "positionsCount": { "type": "number" },
+        "axleConfig": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Active", "Inactive", "Maintenance"] }
+      },
+      "required": ["id", "vesselNo", "componentType", "positionsCount", "status"]
+    },
+    "MasterSet": {
+      "title": "Master Vehicle Set",
+      "description": "Configured vehicle combination linking PM, V1, DL, and V2.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "setCode": { "type": "string", "maxLength": 40 },
+        "pmId": { "type": "string", "maxLength": 64 },
+        "pmNo": { "type": "string", "maxLength": 40 },
+        "v1Id": { "type": "string", "maxLength": 64 },
+        "v1No": { "type": "string", "maxLength": 40 },
+        "dlId": { "type": "string", "maxLength": 64 },
+        "dlNo": { "type": "string", "maxLength": 40 },
+        "v2Id": { "type": "string", "maxLength": 64 },
+        "v2No": { "type": "string", "maxLength": 40 },
+        "totalPositions": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] }
+      },
+      "required": ["id", "setCode", "pmId", "pmNo", "totalPositions", "status"]
+    },
+    "MasterPosition": {
+      "title": "Master Position",
+      "description": "Configurable axle and wheel position slot on PM, V1, DL, or V2.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "componentId": { "type": "string", "maxLength": 64 },
+        "componentNo": { "type": "string", "maxLength": 40 },
+        "componentType": { "type": "string", "enum": ["PM", "V1", "DL", "V2"] },
+        "posCode": { "type": "string", "maxLength": 24 },
+        "posOrder": { "type": "number" },
+        "axleNo": { "type": "number" },
+        "side": { "type": "string", "enum": ["LH", "RH"] },
+        "wheelPosition": { "type": "string", "enum": ["Single", "Outer", "Inner"] },
+        "activeTyreSn": { "type": "string", "maxLength": 64 },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "componentId", "componentNo", "componentType", "posCode", "posOrder", "isActive"]
+    },
+    "MasterTyre": {
+      "title": "Master Tyre",
+      "description": "Central tyre inventory and status record keyed by Serial Number.",
+      "type": "object",
+      "properties": {
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "pattern": { "type": "string", "maxLength": 60 },
+        "otd": { "type": "number" },
+        "currentTreadDepth": { "type": "number" },
+        "wornPct": { "type": "number" },
+        "rtDr": { "type": "number" },
+        "rtDl": { "type": "number" },
+        "pressurePsi": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["NEW_STOCK", "RUNNING", "SPARE", "INSPECTION", "HOLD", "RESERVED", "REPAIR", "SCRAP", "TRANSFERRED"]
+        },
+        "sourceType": { "type": "string", "maxLength": 32 },
+        "condition": { "type": "string", "maxLength": 40 },
+        "currentUnitNo": { "type": "string", "maxLength": 40 },
+        "currentComponentId": { "type": "string", "maxLength": 64 },
+        "currentComponentNo": { "type": "string", "maxLength": 40 },
+        "currentComponentType": { "type": "string", "maxLength": 16 },
+        "currentPosCode": { "type": "string", "maxLength": 24 },
+        "currentSegmentId": { "type": "string", "maxLength": 80 },
+        "accumulatedLifetimeKm": { "type": "number" },
+        "lastInstallDate": { "type": "string", "maxLength": 20 },
+        "lastInstallKm": { "type": "number" },
+        "unitCost": { "type": "number" }
+      },
+      "required": ["sn", "brand", "size", "pattern", "otd", "status", "accumulatedLifetimeKm"]
+    },
+    "TyreReceiving": {
+      "title": "New Tyre Receiving",
+      "description": "Batch receipt of new tyres into consumable warehouse stock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "receiveNo": { "type": "string", "maxLength": 40 },
+        "receiveDate": { "type": "string", "maxLength": 20 },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "poNumber": { "type": "string", "maxLength": 60 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "pattern": { "type": "string", "maxLength": 60 },
+        "otd": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "qtyReceived": { "type": "number" }
+      },
+      "required": ["id", "receiveNo", "receiveDate", "brand", "size", "qtyReceived"]
+    },
+    "TyreTransaction": {
+      "title": "Remove & Install Transaction",
+      "description": "Operational Remove & Install tyre event preserving full Excel column structure.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "txDate": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "finishTime": { "type": "string", "maxLength": 16 },
+        "durHours": { "type": "number" },
+        "jobRemarks": { "type": "string", "maxLength": 240 },
+        "unitNo": { "type": "string", "maxLength": 40 },
+        "unitNoSecondary": { "type": "string", "maxLength": 40 },
+        "componentId": { "type": "string", "maxLength": 64 },
+        "componentNo": { "type": "string", "maxLength": 40 },
+        "componentType": { "type": "string", "maxLength": 16 },
+        "posCode": { "type": "string", "maxLength": 24 },
+        "hm": { "type": "number" },
+        "km": { "type": "number" },
+        "installSn": { "type": "string", "maxLength": 64 },
+        "removeSn": { "type": "string", "maxLength": 64 },
+        "removeDestination": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "txDate", "unitNo", "componentId", "posCode", "km"]
+    },
+    "TyreLifetimeSegment": {
+      "title": "Tyre Lifetime Segment",
+      "description": "Active or closed installation segment tracking Prime Mover KM period and accumulated lifetime.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "unitNo": { "type": "string", "maxLength": 40 },
+        "componentId": { "type": "string", "maxLength": 64 },
+        "componentNo": { "type": "string", "maxLength": 40 },
+        "componentType": { "type": "string", "maxLength": 16 },
+        "posCode": { "type": "string", "maxLength": 24 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "startKm": { "type": "number" },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "endKm": { "type": "number" },
+        "periodLifetimeKm": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CLOSED"] }
+      },
+      "required": ["id", "sn", "unitNo", "componentId", "posCode", "startDate", "startKm", "status"]
+    },
+    "ChangeVessel": {
+      "title": "Change Vessel Record",
+      "description": "Historical log of vessel configuration changes without moving physical tyre serial numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "changeDate": { "type": "string", "maxLength": 20 },
+        "pmId": { "type": "string", "maxLength": 64 },
+        "pmNo": { "type": "string", "maxLength": 40 },
+        "pmKm": { "type": "number" },
+        "oldV1No": { "type": "string", "maxLength": 40 },
+        "newV1No": { "type": "string", "maxLength": 40 },
+        "oldDlNo": { "type": "string", "maxLength": 40 },
+        "newDlNo": { "type": "string", "maxLength": 40 },
+        "oldV2No": { "type": "string", "maxLength": 40 },
+        "newV2No": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "pic": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "changeDate", "pmId", "pmNo", "pmKm", "reason", "pic"]
+    },
+    "PmMeterLog": {
+      "title": "PM Meter Log",
+      "description": "Prime Mover KM/HM meter reading update history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "pmId": { "type": "string", "maxLength": 64 },
+        "pmNo": { "type": "string", "maxLength": 40 },
+        "logDate": { "type": "string", "maxLength": 20 },
+        "km": { "type": "number" },
+        "hm": { "type": "number" },
+        "source": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "pmId", "pmNo", "logDate", "km"]
+    },
+    "TyreConsumption": {
+      "title": "New Tyre Consumption",
+      "description": "Automatic new tyre consumption ledger triggered when a new tyre is installed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "pattern": { "type": "string", "maxLength": 60 },
+        "consumptionDate": { "type": "string", "maxLength": 20 },
+        "monthKey": { "type": "string", "maxLength": 10 },
+        "unitNo": { "type": "string", "maxLength": 40 },
+        "componentNo": { "type": "string", "maxLength": 40 },
+        "posCode": { "type": "string", "maxLength": 24 },
+        "kmAtInstall": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "txId": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "sn", "brand", "size", "consumptionDate", "monthKey", "unitNo"]
+    },
+    "TyreStockMovement": {
+      "title": "Tyre Stock Movement",
+      "description": "Audit log of tyre stock and status transitions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "movementDate": { "type": "string", "maxLength": 20 },
+        "movementType": { "type": "string", "maxLength": 40 },
+        "fromStatus": { "type": "string", "maxLength": 32 },
+        "toStatus": { "type": "string", "maxLength": 32 },
+        "referenceNo": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "sn", "movementDate", "movementType", "toStatus"]
+    },
+    "TyreRepair": {
+      "title": "Tyre Repair",
+      "description": "Tyre repair workflow tracking cost, PIC, status, and post-repair lifetime.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "repairType": { "type": "string", "maxLength": 60 },
+        "repairDate": { "type": "string", "maxLength": 20 },
+        "repairCost": { "type": "number" },
+        "repairPic": { "type": "string", "maxLength": 100 },
+        "repairStatus": { "type": "string", "enum": ["Pending", "In Progress", "Completed", "Approved for Spare", "Rejected to Scrap"] },
+        "repairLifetimeKm": { "type": "number" }
+      },
+      "required": ["id", "sn", "repairType", "repairDate", "repairStatus"]
+    },
+    "TyreScrap": {
+      "title": "Tyre Scrap",
+      "description": "Scrap register capturing final unit, position, accumulated lifetime, damage reason, and approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "lastUnit": { "type": "string", "maxLength": 40 },
+        "lastVessel": { "type": "string", "maxLength": 40 },
+        "lastPosition": { "type": "string", "maxLength": 24 },
+        "removeDate": { "type": "string", "maxLength": 20 },
+        "accumulatedLifetimeKm": { "type": "number" },
+        "treadRemaining": { "type": "number" },
+        "damageClassification": { "type": "string", "maxLength": 80 },
+        "scrapReason": { "type": "string", "maxLength": 240 },
+        "approvalStatus": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] }
+      },
+      "required": ["id", "sn", "removeDate", "accumulatedLifetimeKm", "damageClassification", "scrapReason", "approvalStatus"]
+    },
+    "TyreInspection": {
+      "title": "Tyre Inspection",
+      "description": "Field and warehouse tread depth, pressure, and physical condition inspection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "sn": { "type": "string", "maxLength": 64 },
+        "unitNo": { "type": "string", "maxLength": 40 },
+        "componentNo": { "type": "string", "maxLength": 40 },
+        "posCode": { "type": "string", "maxLength": 24 },
+        "inspectionDate": { "type": "string", "maxLength": 20 },
+        "treadDepthMm": { "type": "number" },
+        "pressurePsi": { "type": "number" },
+        "physicalCondition": { "type": "string", "maxLength": 40 },
+        "recommendation": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Normal", "Monitor", "Action Required", "Cleared to Spare", "Sent to Repair", "Sent to Scrap"] },
+        "inspectorName": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "sn", "inspectionDate", "treadDepthMm", "pressurePsi", "physicalCondition", "status"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable activity trail across all TMS modules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "module": { "type": "string", "maxLength": 60 },
+        "action": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorRole": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "module", "action", "entityId", "summary", "actorUid"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "User profiles and RBAC roles." },
+    "/master_brands/{brandId}": { "schema": { "$ref": "#/entities/MasterBrand" }, "description": "Master tyre brands." },
+    "/master_tyre_sizes/{sizeId}": { "schema": { "$ref": "#/entities/MasterTyreSize" }, "description": "Master tyre sizes." },
+    "/master_units/{unitId}": { "schema": { "$ref": "#/entities/MasterUnit" }, "description": "Prime mover master units." },
+    "/master_vessels/{vesselId}": { "schema": { "$ref": "#/entities/MasterVessel" }, "description": "V1, DL, and V2 master vessels." },
+    "/master_sets/{setId}": { "schema": { "$ref": "#/entities/MasterSet" }, "description": "Active and historical fleet sets." },
+    "/master_positions/{positionId}": { "schema": { "$ref": "#/entities/MasterPosition" }, "description": "Axle and tyre position map." },
+    "/master_tyres/{sn}": { "schema": { "$ref": "#/entities/MasterTyre" }, "description": "Central tyre SN registry." },
+    "/tyre_receivings/{receiveId}": { "schema": { "$ref": "#/entities/TyreReceiving" }, "description": "New tyre warehouse receivings." },
+    "/tyre_transactions/{txId}": { "schema": { "$ref": "#/entities/TyreTransaction" }, "description": "Remove & Install transaction ledger." },
+    "/tyre_lifetime_segments/{segmentId}": { "schema": { "$ref": "#/entities/TyreLifetimeSegment" }, "description": "Active and closed lifetime segments." },
+    "/change_vessels/{changeId}": { "schema": { "$ref": "#/entities/ChangeVessel" }, "description": "Vessel configuration change logs." },
+    "/pm_meter_logs/{logId}": { "schema": { "$ref": "#/entities/PmMeterLog" }, "description": "PM KM/HM meter logs." },
+    "/tyre_consumptions/{consumptionId}": { "schema": { "$ref": "#/entities/TyreConsumption" }, "description": "Automatic new tyre consumption ledger." },
+    "/tyre_stock_movements/{movementId}": { "schema": { "$ref": "#/entities/TyreStockMovement" }, "description": "Stock and status movement audit." },
+    "/tyre_repairs/{repairId}": { "schema": { "$ref": "#/entities/TyreRepair" }, "description": "Tyre repair records." },
+    "/tyre_scraps/{scrapId}": { "schema": { "$ref": "#/entities/TyreScrap" }, "description": "Tyre scrap records." },
+    "/tyre_inspections/{inspectionId}": { "schema": { "$ref": "#/entities/TyreInspection" }, "description": "Tyre inspection records." },
+    "/audit_logs/{auditId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "System audit trail." }
+  }
+}

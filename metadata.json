@@ -1,0 +1,6 @@
+{
+  "name": "HaulTyre TMS — Fleet Tyre Management System",
+  "description": "Enterprise mining, hauling, and heavy equipment Tyre Management System integrating unit population, vessel changes, remove & install transactions, stock, repair, scrap, inspection, and automatic lifetime analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
