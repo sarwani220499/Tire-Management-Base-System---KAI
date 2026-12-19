@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -12,6 +13,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AuditLog,
+  AuthorizedEmail,
   ChangeVessel,
   ComponentType,
   InstallSource,
@@ -37,7 +39,7 @@ import type {
   UserAccount,
   UserRole,
 } from '../types/tms';
-import { BOOTSTRAP_ADMIN_EMAIL } from '../utils/rbac';
+import { BOOTSTRAP_ADMIN_EMAIL, emailToDocId, normalizeEmail } from '../utils/rbac';
 import type { UnitPopulationImportPreview } from '../utils/unitPopulationImport';
 import type { MasterDataImportPreview } from '../utils/masterDataImport';
 import type { RemoveInstallImportPreview } from '../utils/removeInstallImport';
@@ -65,21 +67,34 @@ function cleanObj<T extends object>(obj: T): T {
   return out as T;
 }
 
+export class UnauthorizedEmailError extends Error {
+  public readonly email: string;
+  public readonly code = 'UNAUTHORIZED_EMAIL';
+
+  constructor(email: string) {
+    super(
+      `Email "${email}" belum didaftarkan oleh Super Admin. Hubungi Super Admin untuk menambahkan akun Anda.`,
+    );
+    this.name = 'UnauthorizedEmailError';
+    this.email = email;
+  }
+}
+
 export async function syncUserAccount(
   uid: string,
   email: string,
   displayName: string,
 ): Promise<UserAccount> {
+  const normalized = normalizeEmail(email);
   const path = `users/${uid}`;
   const now = nowIso();
-  const isAdminEmail = email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+  const isAdminEmail = normalized === normalizeEmail(BOOTSTRAP_ADMIN_EMAIL);
 
   try {
-    const { getDoc } = await import('firebase/firestore');
     const snap = await getDoc(doc(db, 'users', uid));
     if (snap.exists()) {
       const existing = snap.data() as UserAccount;
-      if (isAdminEmail && existing.role !== 'Super Admin') {
+      if (isAdminEmail && (existing.role !== 'Super Admin' || existing.status !== 'Active')) {
         const updated: UserAccount = {
           ...existing,
           role: 'Super Admin',
@@ -96,19 +111,62 @@ export async function syncUserAccount(
       return existing;
     }
 
+    if (isAdminEmail) {
+      const adminUser: UserAccount = {
+        uid,
+        email: normalized,
+        displayName: displayName || normalized.split('@')[0] || 'Super Admin',
+        role: 'Super Admin',
+        status: 'Active',
+        department: 'Fleet Engineering',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await setDoc(doc(db, 'users', uid), cleanObj(adminUser));
+      return adminUser;
+    }
+
+    // Non-admin first-time sign-in MUST be pre-registered in authorized_emails by Super Admin
+    const inviteId = emailToDocId(normalized);
+    const inviteSnap = await getDoc(doc(db, 'authorized_emails', inviteId));
+    if (!inviteSnap.exists()) {
+      throw new UnauthorizedEmailError(normalized);
+    }
+
+    const invite = inviteSnap.data() as AuthorizedEmail;
+    if (normalizeEmail(invite.email) !== normalized) {
+      throw new UnauthorizedEmailError(normalized);
+    }
+
+    if (invite.status !== 'Active') {
+      return {
+        uid,
+        email: normalized,
+        displayName: invite.displayName || displayName || normalized.split('@')[0] || 'User',
+        role: invite.role,
+        status: 'Inactive',
+        department: invite.department || '',
+        createdAt: invite.createdAt || now,
+        updatedAt: invite.updatedAt || now,
+      };
+    }
+
     const newUser: UserAccount = {
       uid,
-      email,
-      displayName: displayName || email.split('@')[0] || 'Fleet Operator',
-      role: isAdminEmail ? 'Super Admin' : 'Tyre Mechanic',
+      email: normalized,
+      displayName: (invite.displayName || displayName || normalized.split('@')[0] || 'Fleet User').slice(0, 120),
+      role: invite.role,
       status: 'Active',
-      department: isAdminEmail ? 'Fleet Engineering' : 'Tyre Operations',
+      department: (invite.department || 'Tyre Operations').slice(0, 80),
       createdAt: now,
       updatedAt: now,
     };
     await setDoc(doc(db, 'users', uid), cleanObj(newUser));
     return newUser;
   } catch (error) {
+    if (error instanceof UnauthorizedEmailError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -147,6 +205,7 @@ export async function loadAllTmsData(isSuperAdmin: boolean): Promise<TmsDataStat
     inspections,
     auditLogs,
     users,
+    authorizedEmails,
   ] = await Promise.all([
     fetchCollection<MasterBrand>('master_brands'),
     fetchCollection<MasterTyreSize>('master_tyre_sizes'),
@@ -167,10 +226,14 @@ export async function loadAllTmsData(isSuperAdmin: boolean): Promise<TmsDataStat
     fetchCollection<TyreInspection>('tyre_inspections', 'createdAt'),
     fetchCollection<AuditLog>('audit_logs', 'createdAt'),
     isSuperAdmin ? fetchCollection<UserAccount>('users') : Promise.resolve([] as UserAccount[]),
+    isSuperAdmin
+      ? fetchCollection<AuthorizedEmail>('authorized_emails')
+      : Promise.resolve([] as AuthorizedEmail[]),
   ]);
 
   return {
     users,
+    authorizedEmails,
     brands,
     sizes,
     units,
@@ -2826,14 +2889,30 @@ export async function updateUserRoleAndStatus(
 ) {
   const now = nowIso();
   const auditId = makeId('AUD');
+  const normalized = normalizeEmail(targetUser.email);
+  const inviteId = emailToDocId(normalized);
   try {
+    const inviteSnap = await getDoc(doc(db, 'authorized_emails', inviteId));
     const batch = writeBatch(db);
     batch.update(doc(db, 'users', targetUser.uid), {
       role,
       status,
-      department,
+      department: department.trim().slice(0, 80),
       updatedAt: now,
     });
+    if (inviteSnap.exists()) {
+      const existingInvite = inviteSnap.data() as AuthorizedEmail;
+      batch.set(
+        doc(db, 'authorized_emails', inviteId),
+        cleanObj({
+          ...existingInvite,
+          role,
+          status,
+          department: department.trim().slice(0, 80),
+          updatedAt: now,
+        }),
+      );
+    }
     batch.set(doc(db, 'audit_logs', auditId), {
       id: auditId,
       module: 'User Management',
@@ -2848,6 +2927,113 @@ export async function updateUserRoleAndStatus(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}
+
+export async function saveAuthorizedEmail(
+  entry: {
+    email: string;
+    displayName: string;
+    role: UserRole;
+    status: 'Active' | 'Inactive';
+    department?: string;
+    notes?: string;
+    createdAt?: string;
+  },
+  existingUsers: UserAccount[],
+  actor: UserAccount,
+  isUpdate = false,
+) {
+  const normalized = normalizeEmail(entry.email);
+  if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+    throw new Error('Format email tidak valid.');
+  }
+  const id = emailToDocId(normalized);
+  const now = nowIso();
+  const auditId = makeId('AUD');
+
+  const payload: AuthorizedEmail = cleanObj({
+    id,
+    email: normalized.slice(0, 200),
+    displayName: (entry.displayName.trim() || normalized.split('@')[0]).slice(0, 120),
+    role: entry.role,
+    status: entry.status,
+    department: (entry.department || '').trim().slice(0, 80),
+    notes: (entry.notes || '').trim().slice(0, 240),
+    createdByUid: actor.uid,
+    createdByName: actor.displayName.slice(0, 120),
+    createdAt: isUpdate && entry.createdAt ? entry.createdAt : now,
+    updatedAt: now,
+  });
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'authorized_emails', id), payload);
+
+    // Sync existing logged-in user profile immediately if matched by email
+    const matchedUser = existingUsers.find((u) => normalizeEmail(u.email) === normalized);
+    if (matchedUser) {
+      batch.update(doc(db, 'users', matchedUser.uid), {
+        role: entry.role,
+        status: entry.status,
+        department: (entry.department || matchedUser.department || '').trim().slice(0, 80),
+        updatedAt: now,
+      });
+    }
+
+    batch.set(doc(db, 'audit_logs', auditId), {
+      id: auditId,
+      module: 'User Management',
+      action: isUpdate ? 'UPDATE_AUTHORIZED_EMAIL' : 'ADD_AUTHORIZED_EMAIL',
+      entityId: id,
+      summary: `${isUpdate ? 'Updated' : 'Added'} allowed email ${normalized} as ${entry.role} (${entry.status})`,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      createdAt: now,
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `authorized_emails/${id}`);
+  }
+}
+
+export async function deleteAuthorizedEmail(
+  entry: AuthorizedEmail,
+  existingUsers: UserAccount[],
+  actor: UserAccount,
+) {
+  const now = nowIso();
+  const auditId = makeId('AUD');
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'authorized_emails', entry.id));
+
+    // Deactivate matching logged-in user immediately so access is revoked
+    const matchedUser = existingUsers.find(
+      (u) => normalizeEmail(u.email) === normalizeEmail(entry.email),
+    );
+    if (matchedUser && normalizeEmail(matchedUser.email) !== normalizeEmail(BOOTSTRAP_ADMIN_EMAIL)) {
+      batch.update(doc(db, 'users', matchedUser.uid), {
+        status: 'Inactive',
+        updatedAt: now,
+      });
+    }
+
+    batch.set(doc(db, 'audit_logs', auditId), {
+      id: auditId,
+      module: 'User Management',
+      action: 'DELETE_AUTHORIZED_EMAIL',
+      entityId: entry.id,
+      summary: `Removed allowed email ${entry.email} and revoked active access if registered`,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      createdAt: now,
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `authorized_emails/${entry.id}`);
   }
 }
 

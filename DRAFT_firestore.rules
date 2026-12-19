@@ -25,11 +25,29 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function emailDocId(email) {
+      return email.lower().replace('[^a-z0-9_\\-\\.]', '_');
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'asarwaniabdan@gmail.com';
+      return isVerified() && request.auth.token.email.lower() == 'asarwaniabdan@gmail.com';
+    }
+
+    function invitePath() {
+      return /databases/$(database)/documents/authorized_emails/$(emailDocId(request.auth.token.email));
+    }
+
+    function hasValidInvite() {
+      return isVerified()
+        && exists(invitePath())
+        && get(invitePath()).data.email == request.auth.token.email.lower();
+    }
+
+    function inviteDoc() {
+      return get(invitePath()).data;
     }
 
     function userDocExists() {
@@ -52,20 +70,28 @@ service cloud.firestore {
       return isBootstrappedAdmin() || (isActiveUser() && userRole() == 'Super Admin');
     }
 
+    function canManageMasterData() {
+      return isSuperAdmin();
+    }
+
     function canManageFleet() {
-      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin'];
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Admin'];
     }
 
     function canOperateTyres() {
-      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic'];
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Admin', 'Tyre Mechanic'];
+    }
+
+    function canManageConsumables() {
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Admin', 'Warehouse'];
     }
 
     function canManageStock() {
-      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Warehouse'];
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Admin', 'Tyre Mechanic', 'Warehouse'];
     }
 
     function canApproveEngineering() {
-      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Engineer'];
+      return isActiveUser() && userRole() in ['Super Admin', 'Tyre Admin'];
     }
 
     function isValidStr(val, minLen, maxLen) {
@@ -87,9 +113,25 @@ service cloud.firestore {
         && isValidStr(data.uid, 1, 128)
         && isValidStr(data.email, 3, 200)
         && isValidStr(data.displayName, 1, 120)
-        && data.role in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic', 'Warehouse', 'Management']
+        && data.role in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic', 'Section Head', 'Group Leader', 'Warehouse', 'Management']
         && data.status in ['Active', 'Inactive']
         && isOptStr(data, 'department', 80)
+        && isOptStr(data, 'createdAt', 40)
+        && isOptStr(data, 'updatedAt', 40);
+    }
+
+    function isValidAuthorizedEmail(data) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'role', 'status'])
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'role', 'status', 'department', 'notes', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidStr(data.id, 1, 128)
+        && isValidStr(data.email, 3, 200)
+        && isValidStr(data.displayName, 1, 120)
+        && data.role in ['Super Admin', 'Tyre Engineer', 'Tyre Admin', 'Tyre Mechanic', 'Section Head', 'Group Leader', 'Warehouse', 'Management']
+        && data.status in ['Active', 'Inactive']
+        && isOptStr(data, 'department', 80)
+        && isOptStr(data, 'notes', 240)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdByName', 120)
         && isOptStr(data, 'createdAt', 40)
         && isOptStr(data, 'updatedAt', 40);
     }
@@ -509,13 +551,28 @@ service cloud.firestore {
     }
 
     // --- Collection Rules ---
+    match /authorized_emails/{emailKey} {
+      allow get: if isValidId(emailKey) && (
+        isSuperAdmin() ||
+        (isVerified() && emailKey == emailDocId(request.auth.token.email))
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(emailKey) && isValidAuthorizedEmail(incoming()) && incoming().id == emailKey;
+      allow update: if isSuperAdmin() && isValidId(emailKey) && isValidAuthorizedEmail(incoming()) && incoming().id == existing().id && incoming().email == existing().email;
+      allow delete: if isSuperAdmin() && isValidId(emailKey);
+    }
+
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
       allow list: if isSuperAdmin();
       allow create: if isVerified() && isValidId(uid) && isValidUser(incoming()) && (
         (request.auth.uid == uid && incoming().uid == uid && (
-          (isBootstrappedAdmin() && incoming().role == 'Super Admin') ||
-          (incoming().role == 'Tyre Mechanic' && incoming().status == 'Active')
+          (isBootstrappedAdmin() && incoming().role == 'Super Admin' && incoming().status == 'Active') ||
+          (hasValidInvite()
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().role == inviteDoc().role
+            && incoming().status == 'Active'
+            && inviteDoc().status == 'Active')
         )) ||
         isSuperAdmin()
       );
@@ -529,17 +586,17 @@ service cloud.firestore {
     match /master_brands/{brandId} {
       allow get: if isActiveUser() && isValidId(brandId);
       allow list: if isActiveUser();
-      allow create: if canManageFleet() && isValidId(brandId) && isValidBrand(incoming());
-      allow update: if canManageFleet() && isValidId(brandId) && isValidBrand(incoming()) && incoming().id == existing().id;
-      allow delete: if isSuperAdmin() && isValidId(brandId);
+      allow create: if canManageMasterData() && isValidId(brandId) && isValidBrand(incoming());
+      allow update: if canManageMasterData() && isValidId(brandId) && isValidBrand(incoming()) && incoming().id == existing().id;
+      allow delete: if canManageMasterData() && isValidId(brandId);
     }
 
     match /master_tyre_sizes/{sizeId} {
       allow get: if isActiveUser() && isValidId(sizeId);
       allow list: if isActiveUser();
-      allow create: if canManageFleet() && isValidId(sizeId) && isValidTyreSize(incoming());
-      allow update: if canManageFleet() && isValidId(sizeId) && isValidTyreSize(incoming()) && incoming().id == existing().id;
-      allow delete: if isSuperAdmin() && isValidId(sizeId);
+      allow create: if canManageMasterData() && isValidId(sizeId) && isValidTyreSize(incoming());
+      allow update: if canManageMasterData() && isValidId(sizeId) && isValidTyreSize(incoming()) && incoming().id == existing().id;
+      allow delete: if canManageMasterData() && isValidId(sizeId);
     }
 
     match /master_units/{unitId} {
@@ -585,13 +642,13 @@ service cloud.firestore {
       allow list: if isActiveUser();
       allow create: if (canOperateTyres() || canManageStock()) && isValidId(sn) && isValidMasterTyre(incoming());
       allow update: if (canOperateTyres() || canManageStock()) && isValidId(sn) && isValidMasterTyre(incoming()) && incoming().sn == existing().sn;
-      allow delete: if false;
+      allow delete: if canManageMasterData() && isValidId(sn);
     }
 
     match /tyre_receivings/{receiveId} {
       allow get: if isActiveUser() && isValidId(receiveId);
       allow list: if isActiveUser();
-      allow create: if canManageStock() && isValidId(receiveId) && isValidTyreReceiving(incoming());
+      allow create: if canManageConsumables() && isValidId(receiveId) && isValidTyreReceiving(incoming());
       allow update, delete: if false;
     }
 
@@ -599,15 +656,20 @@ service cloud.firestore {
       allow get: if isActiveUser() && isValidId(txId);
       allow list: if isActiveUser();
       allow create: if canOperateTyres() && isValidId(txId) && isValidTyreTransaction(incoming());
-      allow update, delete: if false;
+      allow update: if canOperateTyres() && isValidId(txId) && isValidTyreTransaction(incoming()) && incoming().id == existing().id;
+      allow delete: if canOperateTyres() && isValidId(txId);
     }
 
     match /tyre_lifetime_segments/{segmentId} {
       allow get: if isActiveUser() && isValidId(segmentId);
       allow list: if isActiveUser();
       allow create: if canOperateTyres() && isValidId(segmentId) && isValidLifetimeSegment(incoming());
-      allow update: if canOperateTyres() && isValidId(segmentId) && isValidLifetimeSegment(incoming()) && incoming().id == existing().id && incoming().sn == existing().sn && existing().status == 'ACTIVE' && incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'endKm', 'periodLifetimeKm', 'status', 'closeReason', 'removeDestination', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'updatedAt']);
-      allow delete: if false;
+      allow update: if canOperateTyres() && isValidId(segmentId) && isValidLifetimeSegment(incoming()) && incoming().id == existing().id && (
+        canManageFleet() ||
+        (existing().status == 'ACTIVE' && incoming().sn == existing().sn && incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'endKm', 'periodLifetimeKm', 'status', 'closeReason', 'removeDestination', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'updatedAt'])) ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'endKm', 'periodLifetimeKm', 'status', 'closeReason', 'removeDestination', 'txRemoveId', 'isValidMeter', 'meterFlagNote', 'updatedAt', 'startDate', 'startKm', 'brand', 'size', 'pattern', 'sn']))
+      );
+      allow delete: if canOperateTyres() && isValidId(segmentId);
     }
 
     match /change_vessels/{changeId} {
@@ -628,14 +690,16 @@ service cloud.firestore {
       allow get: if isActiveUser() && isValidId(consumptionId);
       allow list: if isActiveUser();
       allow create: if (canOperateTyres() || canManageStock()) && isValidId(consumptionId) && isValidTyreConsumption(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if canOperateTyres() && isValidId(consumptionId);
     }
 
     match /tyre_stock_movements/{movementId} {
       allow get: if isActiveUser() && isValidId(movementId);
       allow list: if isActiveUser();
       allow create: if (canOperateTyres() || canManageStock()) && isValidId(movementId) && isValidStockMovement(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if canOperateTyres() && isValidId(movementId);
     }
 
     match /tyre_repairs/{repairId} {
@@ -646,7 +710,7 @@ service cloud.firestore {
         (canApproveEngineering() && isValidId(repairId) && isValidTyreRepair(incoming()) && incoming().id == existing().id) ||
         (canOperateTyres() && isValidId(repairId) && isValidTyreRepair(incoming()) && incoming().id == existing().id && existing().repairStatus in ['Pending', 'In Progress', 'Completed'] && incoming().diff(existing()).affectedKeys().hasOnly(['repairType', 'completionDate', 'repairCost', 'repairPic', 'repairStatus', 'repairLifetimeKm', 'notes', 'updatedAt']))
       );
-      allow delete: if false;
+      allow delete: if canOperateTyres() && isValidId(repairId);
     }
 
     match /tyre_scraps/{scrapId} {
@@ -657,7 +721,7 @@ service cloud.firestore {
         (canApproveEngineering() && isValidId(scrapId) && isValidTyreScrap(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'scrapReason', 'damageClassification', 'photoEvidenceUrl', 'updatedAt'])) ||
         (isSuperAdmin() && isValidId(scrapId) && isValidTyreScrap(incoming()) && incoming().id == existing().id)
       );
-      allow delete: if false;
+      allow delete: if canOperateTyres() && isValidId(scrapId);
     }
 
     match /tyre_inspections/{inspectionId} {
@@ -665,13 +729,13 @@ service cloud.firestore {
       allow list: if isActiveUser();
       allow create: if (canOperateTyres() || canManageStock()) && isValidId(inspectionId) && isValidTyreInspection(incoming());
       allow update: if (canOperateTyres() || canManageStock()) && isValidId(inspectionId) && isValidTyreInspection(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['treadDepthMm', 'pressurePsi', 'physicalCondition', 'wearPattern', 'recommendation', 'status', 'notes', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if canOperateTyres() && isValidId(inspectionId);
     }
 
     match /audit_logs/{auditId} {
       allow get: if isActiveUser() && isValidId(auditId);
       allow list: if isActiveUser();
-      allow create: if isActiveUser() && isValidId(auditId) && isValidAuditLog(incoming());
+      allow create: if isActiveUser() && (isSuperAdmin() || canManageFleet() || canOperateTyres() || canManageStock()) && isValidId(auditId) && isValidAuditLog(incoming());
       allow update, delete: if false;
     }
   }

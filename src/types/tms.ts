@@ -3,6 +3,8 @@ export type UserRole =
   | 'Tyre Engineer'
   | 'Tyre Admin'
   | 'Tyre Mechanic'
+  | 'Section Head'
+  | 'Group Leader'
   | 'Warehouse'
   | 'Management';
 
@@ -47,6 +49,20 @@ export interface UserAccount {
   role: UserRole;
   status: 'Active' | 'Inactive';
   department?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthorizedEmail {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  status: 'Active' | 'Inactive';
+  department?: string;
+  notes?: string;
+  createdByUid?: string;
+  createdByName?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -409,6 +425,7 @@ export interface AuditLog {
 
 export interface TmsDataState {
   users: UserAccount[];
+  authorizedEmails: AuthorizedEmail[];
   brands: MasterBrand[];
   sizes: MasterTyreSize[];
   units: MasterUnit[];

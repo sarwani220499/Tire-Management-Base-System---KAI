@@ -27,13 +27,17 @@ import {
   loadAllTmsData,
   seedStarterMiningFleet,
   syncUserAccount,
+  UnauthorizedEmailError,
 } from './services/tmsService';
 import {
   canAccessSection,
   canApproveEngineering,
+  canManageConsumables,
   canManageFleet,
+  canManageMasterData,
   canManageStock,
   canOperateTyres,
+  canSeedFleet,
 } from './utils/rbac';
 import { DashboardView } from './modules/DashboardView';
 import { UnitPopulationView } from './modules/UnitPopulationView';
@@ -53,6 +57,7 @@ import { UserManagementView } from './modules/UserManagementView';
 
 const EMPTY_STATE: TmsDataState = {
   users: [],
+  authorizedEmails: [],
   brands: [],
   sizes: [],
   units: [],
@@ -106,6 +111,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
 
   const refreshData = useCallback(async (profile: UserAccount | null) => {
     if (!profile) return;
@@ -115,7 +121,7 @@ export default function App() {
       const next = await loadAllTmsData(profile.role === 'Super Admin');
       setData(next);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Failed to load fleet data.');
+      setDataError(err instanceof Error ? err.message : 'Gagal memuat data armada.');
     } finally {
       setLoadingData(false);
     }
@@ -124,6 +130,7 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setUnauthorizedEmail(null);
       if (user) {
         try {
           const profile = await syncUserAccount(
@@ -132,9 +139,18 @@ export default function App() {
             user.displayName || '',
           );
           setUserProfile(profile);
-          await refreshData(profile);
+          if (profile.status === 'Active') {
+            await refreshData(profile);
+          }
         } catch (err) {
-          setDataError(err instanceof Error ? err.message : 'Account verification failed.');
+          setUserProfile(null);
+          setData(EMPTY_STATE);
+          if (err instanceof UnauthorizedEmailError) {
+            setUnauthorizedEmail(err.email);
+            setDataError('');
+          } else {
+            setDataError(err instanceof Error ? err.message : 'Verifikasi akun gagal.');
+          }
         }
       } else {
         setUserProfile(null);
@@ -151,7 +167,28 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
+      if (code === 'auth/unauthorized-domain' || rawMsg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setDataError(
+          `Domain belum diizinkan di Firebase Authentication (${host}). Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/popup-blocked' || rawMsg.includes('auth/popup-blocked')) {
+        setDataError(
+          'Jendela popup login diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.',
+        );
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        rawMsg.includes('auth/popup-closed-by-user')
+      ) {
+        setDataError('Proses login dibatalkan sebelum selesai. Silakan coba lagi.');
+      } else {
+        setDataError(rawMsg);
+      }
     } finally {
       setAuthBusy(false);
     }
@@ -176,6 +213,33 @@ export default function App() {
         <div className="text-center space-y-3">
           <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-xs text-slate-300 font-medium">Memuat HaulTyre TMS...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (unauthorizedEmail) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <h2 className="text-lg font-semibold text-slate-900">
+            Akses Ditolak — Email Belum Terdaftar
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Akun Google <span className="font-mono font-semibold">{unauthorizedEmail}</span> belum
+            didaftarkan oleh Super Admin untuk mengakses Tire Maintenance (TMS). Silakan hubungi
+            Super Admin agar email Anda ditambahkan beserta role aksesnya.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setUnauthorizedEmail(null);
+              void signOutUser();
+            }}
+            className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+          >
+            Keluar &amp; Ganti Akun
+          </button>
         </div>
       </div>
     );
@@ -249,7 +313,7 @@ export default function App() {
             </button>
 
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Role permissions (Super Admin, Tyre Engineer, Tyre Admin, Tyre Mechanic, Warehouse, Management) are enforced on both interface controls and database security rules.
+              Hanya email yang telah didaftarkan Super Admin yang dapat mengakses aplikasi sesuai batas role (Super Admin, Tyre Engineer, Tyre Admin, Tyre Mechanic/Tireman, Section Head, Group Leader).
             </p>
           </div>
         </div>
@@ -261,16 +325,17 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-semibold text-slate-900">Account Deactivated</h2>
-          <p className="text-xs text-slate-600">
-            Your account ({userProfile.email}) is currently marked Inactive. Contact a Super Admin to restore access.
+          <h2 className="text-lg font-semibold text-slate-900">Akun Dinonaktifkan</h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Akun Anda (<span className="font-mono">{userProfile.email}</span>) saat ini berstatus
+            Nonaktif. Hubungi Super Admin untuk mengaktifkan kembali akses Anda.
           </p>
           <button
             type="button"
             onClick={() => signOutUser()}
             className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium"
           >
-            Sign Out
+            Keluar
           </button>
         </div>
       </div>
@@ -284,8 +349,11 @@ export default function App() {
     allowedNavItems.find((i) => i.id === activeSection) || allowedNavItems[0];
   const currentSectionId = activeItem ? activeItem.id : 'dashboard';
 
+  const fleetSeedable = canSeedFleet(userProfile.role);
+  const masterDataEditable = canManageMasterData(userProfile.role);
   const fleetEditable = canManageFleet(userProfile.role);
   const tyreOperable = canOperateTyres(userProfile.role);
+  const consumableManageable = canManageConsumables(userProfile.role);
   const stockManageable = canManageStock(userProfile.role);
   const engineeringApprovable = canApproveEngineering(userProfile.role);
 
@@ -466,7 +534,7 @@ export default function App() {
               onNavigate={(sec) => setActiveSection(sec)}
               onSeedFleet={handleSeedFleet}
               seeding={seeding}
-              canManageFleet={fleetEditable}
+              canManageFleet={fleetSeedable}
             />
           )}
 
@@ -511,7 +579,7 @@ export default function App() {
             <TyreConsumableView
               data={data}
               currentUser={userProfile}
-              canManageStock={stockManageable}
+              canManageStock={consumableManageable}
               onRefresh={() => refreshData(userProfile)}
             />
           )}
@@ -571,7 +639,7 @@ export default function App() {
             <MasterDataView
               data={data}
               currentUser={userProfile}
-              canManage={fleetEditable}
+              canManage={masterDataEditable}
               onRefresh={() => refreshData(userProfile)}
             />
           )}

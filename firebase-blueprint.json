@@ -10,7 +10,7 @@
         "displayName": { "type": "string", "maxLength": 120 },
         "role": {
           "type": "string",
-          "enum": ["Super Admin", "Tyre Engineer", "Tyre Admin", "Tyre Mechanic", "Warehouse", "Management"]
+          "enum": ["Super Admin", "Tyre Engineer", "Tyre Admin", "Tyre Mechanic", "Section Head", "Group Leader", "Warehouse", "Management"]
         },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "department": { "type": "string", "maxLength": 80 },
@@ -18,6 +18,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "displayName", "role", "status"]
+    },
+    "AuthorizedEmail": {
+      "title": "Authorized Email Account",
+      "description": "Pre-registered email allowlist entry controlling who can access the TMS web app and their assigned role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": ["Super Admin", "Tyre Engineer", "Tyre Admin", "Tyre Mechanic", "Section Head", "Group Leader", "Warehouse", "Management"]
+        },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "status"]
     },
     "MasterBrand": {
       "title": "Master Brand",
@@ -370,6 +392,7 @@
   },
   "firestore": {
     "/users/{uid}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "User profiles and RBAC roles." },
+    "/authorized_emails/{emailKey}": { "schema": { "$ref": "#/entities/AuthorizedEmail" }, "description": "Pre-registered email allowlist managed by Super Admin." },
     "/master_brands/{brandId}": { "schema": { "$ref": "#/entities/MasterBrand" }, "description": "Master tyre brands." },
     "/master_tyre_sizes/{sizeId}": { "schema": { "$ref": "#/entities/MasterTyreSize" }, "description": "Master tyre sizes." },
     "/master_units/{unitId}": { "schema": { "$ref": "#/entities/MasterUnit" }, "description": "Prime mover master units." },
